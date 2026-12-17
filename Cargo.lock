@@ -3527,6 +3527,8 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "trybuild",
  "url",
 ]
