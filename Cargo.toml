@@ -151,8 +151,9 @@ dotenvy = { version = "0.15.0", default-features = false }
 version = "1.12"
 
 [workspace.dependencies.tokio]
-version = "1"
-features = ["time", "net", "sync", "fs", "io-util", "rt"]
+version = "0.2.30"
+package = "madsim-tokio"
+features = ["time", "net", "sync", "fs", "io-util", "rt", "macros", "rt-multi-thread"]
 default-features = false
 
 [dependencies]
@@ -182,6 +183,8 @@ rand_xoshiro = "0.6.0"
 hex = "0.4.3"
 tempfile = "3.10.1"
 criterion = { version = "0.5.1", features = ["async_tokio"] }
+tracing = "0.1.37"
+tracing-subscriber = "0.3.18"
 
 # If this is an unconditional dev-dependency then Cargo will *always* try to build `libsqlite3-sys`,
 # even when SQLite isn't the intended test target, and fail if the build environment is not set up for compiling C code.
@@ -259,6 +262,11 @@ required-features = ["sqlite", "macros"]
 name = "sqlite-error"
 path = "tests/sqlite/error.rs"
 required-features = ["sqlite"]
+
+[[test]]
+name = "sqlite-tracing"
+path = "tests/sqlite/tracing.rs"
+required-features = ["sqlite", "runtime-tokio"]
 
 [[test]]
 name = "sqlite-sqlcipher"
