@@ -3885,7 +3885,6 @@ dependencies = [
  "futures-util",
  "libsqlite3-sys",
  "log",
- "madsim-tokio",
  "percent-encoding",
  "regex",
  "serde",
