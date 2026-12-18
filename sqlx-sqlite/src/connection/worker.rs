@@ -87,43 +87,43 @@ impl ConnectionWorker {
     pub(crate) async fn establish(params: EstablishParams) -> Result<Self, Error> {
         let (establish_tx, establish_rx) = oneshot::channel();
 
-            sqlx_core::rt::spawn(async move {
-                let (command_tx, command_rx) = flume::bounded(params.command_channel_size);
+        sqlx_core::rt::spawn(async move {
+            let (command_tx, command_rx) = flume::bounded(params.command_channel_size);
 
-                let conn = match params.establish() {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        establish_tx.send(Err(e)).ok();
-                        return;
-                    }
-                };
-
-                let shared = Arc::new(WorkerSharedState {
-                    cached_statements_size: AtomicUsize::new(0),
-                    // note: must be fair because in `Command::UnlockDb` we unlock the mutex
-                    // and then immediately try to relock it; an unfair mutex would immediately
-                    // grant us the lock even if another task is waiting.
-                    conn: Mutex::new(conn, true),
-                });
-                let mut conn = shared.conn.try_lock().unwrap();
-
-                if establish_tx
-                    .send(Ok(Self {
-                        command_tx,
-                        shared: Arc::clone(&shared),
-                    }))
-                    .is_err()
-                {
+            let conn = match params.establish() {
+                Ok(conn) => conn,
+                Err(e) => {
+                    establish_tx.send(Err(e)).ok();
                     return;
                 }
+            };
 
-                // If COMMIT or ROLLBACK is processed but not acknowledged, there would be another
-                // ROLLBACK sent when the `Transaction` drops. We need to ignore it otherwise we
-                // would rollback an already completed transaction.
-                let mut ignore_next_start_rollback = false;
+            let shared = Arc::new(WorkerSharedState {
+                cached_statements_size: AtomicUsize::new(0),
+                // note: must be fair because in `Command::UnlockDb` we unlock the mutex
+                // and then immediately try to relock it; an unfair mutex would immediately
+                // grant us the lock even if another task is waiting.
+                conn: Mutex::new(conn, true),
+            });
+            let mut conn = shared.conn.try_lock().unwrap();
 
-                while let Ok((cmd, span)) = command_rx.recv_async().await {
-                    let flow = async {
+            if establish_tx
+                .send(Ok(Self {
+                    command_tx,
+                    shared: Arc::clone(&shared),
+                }))
+                .is_err()
+            {
+                return;
+            }
+
+            // If COMMIT or ROLLBACK is processed but not acknowledged, there would be another
+            // ROLLBACK sent when the `Transaction` drops. We need to ignore it otherwise we
+            // would rollback an already completed transaction.
+            let mut ignore_next_start_rollback = false;
+
+            while let Ok((cmd, span)) = command_rx.recv_async().await {
+                let flow = async {
                     match cmd {
                         Command::Prepare { query, tx } => {
                             // TODO(kwannoel): Make this async?
@@ -285,24 +285,24 @@ impl ConnectionWorker {
                     .instrument(span)
                     .await;
 
-                    match flow {
-                        Flow::Continue => {}
-                        Flow::Stop => break,
-                        Flow::UnlockDb => {
-                            drop(conn);
-                            conn = shared.conn.lock().await;
-                        }
-                        Flow::Shutdown(tx) => {
-                            // drop the connection references before sending confirmation
-                            // and ending the command loop
-                            drop(conn);
-                            drop(shared);
-                            let _ = tx.send(());
-                            return;
-                        }
+                match flow {
+                    Flow::Continue => {}
+                    Flow::Stop => break,
+                    Flow::UnlockDb => {
+                        drop(conn);
+                        conn = shared.conn.lock().await;
+                    }
+                    Flow::Shutdown(tx) => {
+                        // drop the connection references before sending confirmation
+                        // and ending the command loop
+                        drop(conn);
+                        drop(shared);
+                        let _ = tx.send(());
+                        return;
                     }
                 }
-            });
+            }
+        });
 
         establish_rx.await.map_err(|_| Error::WorkerCrashed)?
     }
