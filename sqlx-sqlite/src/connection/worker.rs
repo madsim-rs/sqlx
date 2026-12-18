@@ -6,6 +6,7 @@ use std::sync::Arc;
 use futures_channel::oneshot;
 use futures_intrusive::sync::{Mutex, MutexGuard};
 use tracing::span::Span;
+use tracing::Instrument;
 
 use sqlx_core::describe::Describe;
 use sqlx_core::error::Error;
@@ -74,6 +75,14 @@ enum Command {
     },
 }
 
+/// What the worker loop does after a command, decided inside the command's instrumented future.
+enum Flow {
+    Continue,
+    Stop,
+    UnlockDb,
+    Shutdown(oneshot::Sender<()>),
+}
+
 impl ConnectionWorker {
     pub(crate) async fn establish(params: EstablishParams) -> Result<Self, Error> {
         let (establish_tx, establish_rx) = oneshot::channel();
@@ -114,7 +123,7 @@ impl ConnectionWorker {
                 let mut ignore_next_start_rollback = false;
 
                 while let Ok((cmd, span)) = command_rx.recv_async().await {
-                    let _guard = span.enter();
+                    let flow = async {
                     match cmd {
                         Command::Prepare { query, tx } => {
                             // TODO(kwannoel): Make this async?
@@ -143,7 +152,7 @@ impl ConnectionWorker {
                                 Ok(iter) => iter,
                                 Err(e) => {
                                     tx.send_async(Err(e)).await.ok();
-                                    continue;
+                                    return Flow::Continue;
                                 }
                             };
 
@@ -205,7 +214,7 @@ impl ConnectionWorker {
                                     // in an inconsistent state we shutdown this worker which
                                     // causes any subsequent operation on the connection to fail.
                                     tracing::error!(%error, "failed to rollback cancelled transaction");
-                                    break;
+                                    return Flow::Stop;
                                 }
                             }
                         }
@@ -233,7 +242,7 @@ impl ConnectionWorker {
                         Command::Rollback { tx } => {
                             if ignore_next_start_rollback && tx.is_none() {
                                 ignore_next_start_rollback = false;
-                                continue;
+                                return Flow::Continue;
                             }
 
                             let depth = conn.transaction_depth;
@@ -265,14 +274,25 @@ impl ConnectionWorker {
                             update_cached_statements_size(&conn, &shared.cached_statements_size);
                             tx.send(()).ok();
                         }
-                        Command::UnlockDb => {
-                            drop(conn);
-                            conn = shared.conn.lock().await;
-                        }
+                        Command::UnlockDb => return Flow::UnlockDb,
                         Command::Ping { tx } => {
                             tx.send(()).ok();
                         }
-                        Command::Shutdown { tx } => {
+                        Command::Shutdown { tx } => return Flow::Shutdown(tx),
+                    }
+                    Flow::Continue
+                    }
+                    .instrument(span)
+                    .await;
+
+                    match flow {
+                        Flow::Continue => {}
+                        Flow::Stop => break,
+                        Flow::UnlockDb => {
+                            drop(conn);
+                            conn = shared.conn.lock().await;
+                        }
+                        Flow::Shutdown(tx) => {
                             // drop the connection references before sending confirmation
                             // and ending the command loop
                             drop(conn);
