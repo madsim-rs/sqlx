@@ -645,7 +645,11 @@ impl<DB: Database> Drop for DecrementSizeGuard<DB> {
 // Uses the in-crate `Any` database with a stub backend so we can drive `PoolInner` internals
 // directly. (We can't use a real driver here: the only `Database` impls outside this crate
 // would be a different `sqlx-core` instance via the dev-dependency cycle.)
-#[cfg(all(test, feature = "any", any(feature = "_rt-tokio", feature = "_rt-async-std")))]
+#[cfg(all(
+    test,
+    feature = "any",
+    any(feature = "_rt-tokio", feature = "_rt-async-std")
+))]
 mod underflow_tests {
     use super::*;
     use crate::any::{

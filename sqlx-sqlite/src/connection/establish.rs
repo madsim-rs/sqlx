@@ -48,6 +48,8 @@ pub struct EstablishParams {
     statement_cache_capacity: usize,
     log_settings: LogSettings,
     extensions: IndexMap<CString, Option<CString>>,
+    // The worker is a task, not a thread, but `SqliteConnectOptions::thread_name` stays public API.
+    #[allow(dead_code)]
     pub(crate) thread_name: String,
     pub(crate) command_channel_size: usize,
     #[cfg(feature = "regexp")]
